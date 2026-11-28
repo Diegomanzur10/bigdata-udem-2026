@@ -30,7 +30,7 @@ def _enriquecido(spark, filas):
 
 
 def test_tabla_de_la_casa_esta_en_tablas_gold():
-    assert list(TABLAS_GOLD) == ["tarifa_por_milla_barrio"]
+    assert "tarifa_por_milla_barrio" in TABLAS_GOLD  # la del equipo se suma a la de la casa
     assert TABLAS_GOLD["tarifa_por_milla_barrio"] is tarifa_por_milla_por_barrio
 
 

@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from hueco import MES, esta_pendiente
-from pipeline import bronze, silver
+from pipeline import bronze, carga, gold, silver
 from pipeline.gold import COLUMNAS_TARIFA_POR_MILLA
 from pipeline.herramientas.capas import COLUMNAS_METADATOS
 from pipeline.herramientas.equipo import (
@@ -31,6 +31,18 @@ from pipeline.herramientas.equipo import (
 from pipeline.herramientas.rutas import TABLA_CLIMA, TABLA_VIAJES, TABLA_ZONAS
 
 pytest_plugins = ["p1_fixtures", "p4_fixtures"]
+
+
+@pytest.fixture(autouse=True)
+def solo_la_tabla_de_la_casa(monkeypatch):
+    """Estas pruebas cuentan decisiones y registros con la tabla de gold de la casa.
+    La del equipo también está en TABLAS_GOLD y TABLAS_A_CARGAR; aquí se deja solo la de la casa."""
+    casa = "tarifa_por_milla_barrio"
+    monkeypatch.setattr(gold, "TABLAS_GOLD", {casa: gold.TABLAS_GOLD[casa]})
+    monkeypatch.setattr(
+        carga, "TABLAS_A_CARGAR", [e for e in carga.TABLAS_A_CARGAR if e["gold"] == casa]
+    )
+
 
 # La muestra: 100 viajes (90 válidos), 12 zonas y 31 días de clima.
 VIAJES_CRUDOS = 100
