@@ -49,8 +49,22 @@ DDL_TARIFA_POR_MILLA = (
 )
 
 # Cada entrada: la tabla de gold y el CREATE TABLE que se muestra para su tabla en Snowflake.
+DDL_PROPIN_AI = (
+    "CREATE TABLE IF NOT EXISTS {tabla} ("
+    "FECHA DATE, "
+    "ZONA VARCHAR, "
+    "BOROUGH VARCHAR, "
+    "EMPRESA VARCHAR, "
+    "DIA_LLUVIA VARCHAR, "
+    "VIAJES NUMBER(38,0), "
+    "VIAJES_CON_PROPINA NUMBER(38,0), "
+    "PROPINA_TOTAL FLOAT, "
+    "TARIFA_BASE_TOTAL FLOAT)"
+)
+
 TABLAS_A_CARGAR = [
     {"gold": "tarifa_por_milla_barrio", "ddl": DDL_TARIFA_POR_MILLA},
+    {"gold": "propin_ai_propina_lluvia_zona", "ddl": DDL_PROPIN_AI},
 ]
 
 

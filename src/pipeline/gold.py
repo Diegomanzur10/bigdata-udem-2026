@@ -97,10 +97,65 @@ def tarifa_por_milla_por_barrio(enriquecido: DataFrame) -> DataFrame:
     )
 
 
+# --- la tabla del equipo Propin AI: propina con y sin lluvia por zona y empresa -----------------
+
+COLUMNAS_PROPIN_AI = [
+    "fecha",
+    "zona",
+    "borough",
+    "empresa",
+    "dia_lluvia",
+    "viajes",
+    "viajes_con_propina",
+    "propina_total",
+    "tarifa_base_total",
+]
+
+
+def propin_ai_propina_lluvia_zona(enriquecido: DataFrame) -> DataFrame:
+    """Por fecha, zona de recogida y empresa: viajes, viajes con propina, propinas y tarifa base.
+
+    Guarda sumas y no porcentajes: el porcentaje de propina de cualquier grupo se calcula después
+    en Snowflake como propina_total / tarifa_base_total (suma sobre suma). dia_lluvia depende solo
+    de la fecha, así que no agrega filas al grano. viajes_con_propina cuenta propina mayor a 0.
+    """
+    base = enriquecido.select(
+        F.col("pickup_date").alias("fecha"),
+        F.col("zona"),
+        F.coalesce(F.col("borough"), F.lit(BARRIO_DESCONOCIDO)).alias("borough"),
+        F.col("empresa"),
+        F.col("DIA_LLUVIA").alias("dia_lluvia"),
+        F.col("propina"),
+        F.col("tarifa_base"),
+    )
+    return (
+        base.groupBy("fecha", "zona", "borough", "empresa", "dia_lluvia")
+        .agg(
+            F.count(F.lit(1)).alias("viajes"),
+            F.sum(F.when(F.col("propina") > 0, 1).otherwise(0)).alias("viajes_con_propina"),
+            F.sum("propina").alias("propina"),
+            F.sum("tarifa_base").alias("tarifa"),
+        )
+        .select(
+            "fecha",
+            "zona",
+            "borough",
+            "empresa",
+            "dia_lluvia",
+            "viajes",
+            F.col("viajes_con_propina").cast("bigint").alias("viajes_con_propina"),
+            F.round("propina", 2).alias("propina_total"),
+            F.round("tarifa", 2).alias("tarifa_base_total"),
+        )
+        .select(*COLUMNAS_PROPIN_AI)
+    )
+
+
 # nombre de la tabla en gold -> función que la arma a partir del enriquecido. El equipo agrega la
 # suya aquí.
 TABLAS_GOLD = {
     "tarifa_por_milla_barrio": tarifa_por_milla_por_barrio,
+    "propin_ai_propina_lluvia_zona": propin_ai_propina_lluvia_zona,
 }
 
 

@@ -24,6 +24,16 @@ def lake_de_prueba(entorno_limpio, raiz_lake):
     """Las rutas del lake (la fuente que se anota en el control) salen del tmp_path, no de AWS."""
 
 
+@pytest.fixture(autouse=True)
+def solo_la_tabla_de_la_casa(monkeypatch):
+    """Estas pruebas cuentan llamadas y registros con la tabla de la casa.
+
+    La del equipo también está en TABLAS_A_CARGAR; aquí se deja solo la de la casa
+    para que las cuentas no cambien."""
+    casa = [e for e in carga.TABLAS_A_CARGAR if e["gold"] == "tarifa_por_milla_barrio"]
+    monkeypatch.setattr(carga, "TABLAS_A_CARGAR", casa)
+
+
 class Falsos:
     """Athena y cargar_gold falsos: guardan las llamadas en orden."""
 
@@ -144,7 +154,7 @@ def test_el_ddl_crea_solo_si_no_existe():
 
 
 def test_tablas_a_cargar_tiene_la_de_la_casa():
-    assert [e["gold"] for e in carga.TABLAS_A_CARGAR] == ["tarifa_por_milla_barrio"]
+    assert "tarifa_por_milla_barrio" in [e["gold"] for e in carga.TABLAS_A_CARGAR]
 
 
 def test_el_codigo_no_crea_tablas():
