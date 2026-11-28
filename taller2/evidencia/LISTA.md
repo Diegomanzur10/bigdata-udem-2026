@@ -8,10 +8,11 @@ Capturas pendientes marcadas con [ ].
 - [ ] 04_glue_job_terminado.png: job de Glue de la corrida en estado SUCCEEDED.
 - [ ] 05_respuesta_r1.png: resultado de R1 en Snowsight.
 - [ ] 06_respuesta_r2.png: resultado de R2 en Snowsight.
-- [ ] 07_athena_A1_motivos.png: resultado de A1 en Athena.
-- [ ] 08_athena_A2_A3_A5.png: resultados de A2, A3 y A5 en Athena.
-- [ ] 09_snowflake_B1_B2.png: resultados de B1 y B2 en Snowsight.
-- [ ] 10_athena_duplicados_antes.png: COUNT(*) frente a COUNT(DISTINCT _hash_fila), antes de deduplicar (PENDIENTE).
-- [ ] 11_athena_duplicados_despues.png: lo mismo, después de deduplicar (PENDIENTE).
-- [ ] 12_athena_reproceso.png: silver y gold sin crecer tras reprocesar (PENDIENTE).
-- [ ] 13_costos_snowflake.png: resultado de la consulta de créditos de WAREHOUSE_METERING_HISTORY (PENDIENTE).
+- [ ] 08_athena_A2_silver.png: A2, filas de silver.
+- [ ] 09_athena_A3_tablas_silver.png: A3, tablas de silver.
+- [ ] 10_athena_A4_duplicados_antes_despues.png: A4, PENDIENTE (límite de bytes).
+- [ ] 11_athena_A5_gold_casa.png: A5, silver contra gold de la casa.
+- [ ] 12_snowflake_B1_gold_equipo.png: B1, gold del equipo.
+- [ ] 13_snowflake_B2_control.png: B2, tabla de control.
+- [ ] 14_reproceso_PENDIENTE.png: silver y gold tras reprocesar, PENDIENTE.
+- [ ] 15_costos_snowflake_PENDIENTE.png: consulta de créditos, PENDIENTE.
