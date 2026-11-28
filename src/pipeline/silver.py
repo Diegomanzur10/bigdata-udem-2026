@@ -86,9 +86,33 @@ def deduplicar(df: DataFrame) -> DataFrame:
     Dos filas con el mismo hash tienen exactamente los mismos valores en las columnas originales,
     así que no importa cuál de las dos se conserva. Una tabla sin repetidos queda igual.
     """
-    # PENDIENTE(equipo): hoy esta función devuelve df tal cual. Por eso, al reprocesar un mes,
-    # silver tiene cada fila dos veces (una por lote de bronze) y gold las multiplica.
-    return df
+    from pyspark.sql import Window
+
+    if "_hash_fila" not in df.columns:
+        # Lotes escritos antes de agregar_metadatos: sin huella no hay cómo deduplicar. Mejor
+        # detenerse que dejar pasar duplicados (la solución es resetear dev y volver a correr).
+        raise ValueError(
+            "deduplicar: la tabla no trae _hash_fila. Resetea el entorno y vuelve a correr bronze."
+        )
+
+    # Entre las copias de una misma huella se conserva la del lote MÁS RECIENTE (_fecha_ingesta y
+    # luego _id_lote, de mayor a menor). Los datos originales de las copias son idénticos; así
+    # además se sabe de qué lote salió cada fila de silver, y el resultado es reproducible.
+    orden = [
+        F.col(nombre).desc_nulls_last()
+        for nombre in ("_fecha_ingesta", "_id_lote")
+        if nombre in df.columns
+    ]
+    if not orden:
+        return df.dropDuplicates(["_hash_fila"])
+
+    ventana = Window.partitionBy("_hash_fila").orderBy(*orden)
+    return (
+        df.withColumn("_copia", F.row_number().over(ventana))
+        # Una fila sin huella (nula) no se compara con nadie: pasa tal cual, sin perder datos.
+        .where((F.col("_copia") == 1) | F.col("_hash_fila").isNull())
+        .drop("_copia")
+    )
 
 
 # --- funciones puras de la casa ---------------------------------------------------------------
