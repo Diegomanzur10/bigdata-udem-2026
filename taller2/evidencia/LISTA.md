@@ -8,6 +8,7 @@ Capturas pendientes marcadas con [ ].
 - [ ] 04_glue_job_terminado.png: job de Glue de la corrida en estado SUCCEEDED.
 - [ ] 05_respuesta_r1.png: resultado de R1 en Snowsight.
 - [ ] 06_respuesta_r2.png: resultado de R2 en Snowsight.
+- [ ] 07_athena_A1_motivos.png: resultado de A1 en Athena.
 - [ ] 08_athena_A2_silver.png: A2, filas de silver.
 - [ ] 09_athena_A3_tablas_silver.png: A3, tablas de silver.
 - [ ] 10_athena_A4_duplicados_antes_despues.png: A4, PENDIENTE (límite de bytes).
