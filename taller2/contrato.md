@@ -73,5 +73,5 @@ Somos dos integrantes, así que cada uno asume dos roles y nadie repite los del 
 ## 9. Cambios al contrato
 
 | Fecha | Qué cambió | Por qué |
-| 2026-11-28 | Se agrega la columna BOROUGH (distrito de la zona de recogida) a la tabla gold PROPIN_AI_PROPINA_LLUVIA_ZONA. | Permite mostrar en qué distritos están las zonas dominadas y revisar si un solo distrito explica el resultado. No cambia el grano (cada zona pertenece a un solo distrito), ni la pregunta, ni la cifra ni la conciliación. |
-| 2026-11-28 | La prueba de duplicados (A4) se hace con mes = 2024-02 y limite = 1000, corrida dos veces (la segunda con reprocesar), en lugar de 2024-01. | Con enero completo, COUNT(DISTINCT _hash_fila) supera el límite de 1 GB del workgroup bigdata-wg; usar febrero como mes de laboratorio evita mezclar la prueba con la corrida completa de enero, de donde sale la respuesta. |
+|---|---|---|
+| | | |
