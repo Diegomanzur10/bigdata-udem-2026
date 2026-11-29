@@ -69,7 +69,8 @@ WHERE mes = '2024-02';
 -- A4b. DESPUÉS de deduplicar: silver leyó los dos lotes y dejó una fila por huella.
 -- Resultado: filas 1000 · huellas_distintas 1000 (Data scanned: 61,62 KB).
 -- Interpretación: silver leyó los dos lotes (2000 filas) y quedó con una fila por huella: deduplicar
--- eliminó las 1000 copias. Ningún viaje de la muestra cayó en los filtros de silver.
+-- eliminó las 1000 copias. Silver conserva las 1000 huellas distintas de bronze (A4a), así que ningún
+-- viaje de la muestra cayó en los filtros de silver.
 SELECT count(*) AS filas,
        count(DISTINCT "_hash_fila") AS huellas_distintas
 FROM bigdata_lake.dev_silver_fhvhv
@@ -77,8 +78,10 @@ WHERE mes = '2024-02';
 
 -- A4c. Reproceso sin crecimiento: la suma de viajes de gold es igual a las filas de silver.
 -- Resultado: viajes_gold 1000 · filas_silver 1000 (relación 1).
--- Interpretación: reprocesar no hizo crecer ni silver ni gold. Sin deduplicar, silver tendría 2000 filas
--- y gold sumaría 4000 viajes (×4: silver duplica y el cruce con zonas y clima vuelve a multiplicar).
+-- Interpretación: reprocesar no hizo crecer ni silver ni gold. Sin deduplicar, las tres tablas de silver
+-- (viajes, zonas y clima) quedarían ×2 y el cruce de enriquecer multiplicaría cada viaje 2 × 2 × 2:
+-- gold sumaría 8000 viajes (×8 la cifra limpia, ×4 las filas de silver).
+
 SELECT
   (SELECT sum(viajes) FROM bigdata_lake.dev_gold_tarifa_por_milla_barrio WHERE mes = '2024-02') AS viajes_gold,
   (SELECT count(*)    FROM bigdata_lake.dev_silver_fhvhv              WHERE mes = '2024-02') AS filas_silver;
