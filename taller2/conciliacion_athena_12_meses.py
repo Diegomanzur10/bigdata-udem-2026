@@ -26,9 +26,7 @@ athena = boto3.client("athena", region_name="us-east-2")
 
 def consultar(sql: str) -> dict:
     """Ejecuta una consulta en Athena y devuelve su única fila como {columna: valor}."""
-    qid = athena.start_query_execution(QueryString=sql, WorkGroup="bigdata-wg")[
-        "QueryExecutionId"
-    ]
+    qid = athena.start_query_execution(QueryString=sql, WorkGroup="bigdata-wg")["QueryExecutionId"]
     while True:
         estado = athena.get_query_execution(QueryExecutionId=qid)["QueryExecution"]["Status"]
         if estado["State"] in ("SUCCEEDED", "FAILED", "CANCELLED"):
@@ -59,7 +57,8 @@ def conciliar(mes: str) -> dict:
             SELECT CASE
                 WHEN pickup_datetime IS NULL THEN 'fecha_nula'
                 WHEN pulocationid IS NULL THEN 'ubicacion_nula'
-                WHEN trip_miles IS NULL OR NOT (trip_miles > 0 AND trip_miles < 100) THEN 'distancia'
+                WHEN trip_miles IS NULL OR NOT (trip_miles > 0 AND trip_miles < 100)
+                    THEN 'distancia'
                 WHEN base_passenger_fare IS NULL OR NOT (base_passenger_fare > 0) THEN 'tarifa'
                 WHEN trip_time IS NULL OR NOT (trip_time / 60.0 BETWEEN 1 AND 180) THEN 'duracion'
                 WHEN pickup_datetime <  TIMESTAMP '{mes}-01 00:00:00'
