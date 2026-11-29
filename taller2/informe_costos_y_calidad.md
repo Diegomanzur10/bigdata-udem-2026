@@ -1,6 +1,5 @@
 **Informe de costos y calidad de datos · Taller 2**  
 **Parte 1. Costos**  
-Solo cuenta el trabajo del taller: en AWS, del 26 al 28 de noviembre; en Snowflake, del 23 al 28. Las pruebas de las clases 7 y 8 quedan fuera.  
   
 |  |  |  |  |  
 | - | - | - | - |  
