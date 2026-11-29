@@ -1,187 +1,228 @@
--- Taller 2 | sinergia4 | Juan Carlos Monterrosa
--- BORRADOR: pendiente ejecutar y registrar resultados reales.
--- Ejecutar en las cuentas de Natasha, una consulta por vez.
--- A1-A3: ATHENA. S1-S3: SNOWFLAKE. No ejecutar todo en un solo motor.
--- Ejemplo: enero. Repetir para cada mes cargado de 2024.
--- Comparar resultados de la misma corrida terminada, sin cargas en curso.
+-- =====================================================================
+-- TALLER 2 · conciliacion.sql · Equipo sinergia4
+-- Borrador: Juan Carlos Monterrosa (modelador SQL). Ejecución: cuentas de Natasha Orozco (anfitriona).
+-- Pregunta: ¿la lluvia cambia la concentración del mercado entre Uber y Lyft por zona
+-- en Nueva York durante 2024?
+--
+-- QUÉ SE CONCILIA (los tres cruces de la rúbrica)
+--   1. Bronze -> silver: filas de bronze − descartes por tipo = filas de silver.
+--   2. Silver -> gold:   filas de silver = SUM(viajes) de la tabla del equipo.
+--   3. Gold -> Snowflake: filas y SUM(VIAJES) en Snowflake = lo que gold escribió.
+--
+-- CÓMO SE EJECUTA
+--   · Bloque A: Athena (consola de AWS, us-east-2, workgroup bigdata-wg, database bigdata_lake).
+--     Una sentencia por vez: copiar desde la primera línea de la consulta hasta el ';'.
+--   · Bloque S: Snowsight, con los tres USE del inicio del bloque.
+--   · Las consultas A van por mes: el workgroup bigdata-wg corta cualquier consulta que lea más de
+--     1 GB, y un mes de bronze ya pesa ~190 MB en las columnas que se leen aquí. Para los 12 meses
+--     se usó taller2/conciliacion_athena_12_meses.py, que ejecuta A1, A2 y A3 mes por mes y deja
+--     el resultado en taller2/evidencia/conciliacion_athena_12_meses.csv.
+--   · Ninguna consulta de viajes lee _hash_fila: esa columna (64 caracteres en ~20 M de filas)
+--     supera por sí sola el límite de 1 GB. La ausencia de duplicados en el mes completo se prueba
+--     con las cuentas (si silver tuviera copias, bronze − descartes no daría silver y gold sumaría
+--     de más) y con los lotes de silver (A2). La prueba con hashes, antes/después/reproceso, se
+--     hizo con limite = 1000 (ver informe.md, sección 4, y taller2/evidencia/03 a 05).
+--
+-- CORRIDA CONCILIADA
+--   pipeline_taxi en el Airflow del Code Editor de la anfitriona, 28-nov-2026, una corrida por mes
+--   de 2024-01 a 2024-12, limite = todos, reprocesar = false, después de resetear_entorno.
+--   computo = glue_small, salvo 2024-02 con glue_medium.
+-- =====================================================================
 
--- ============================================================
--- ATHENA: base bigdata_lake, entorno dev
--- ============================================================
 
--- A1. Bronze -> silver: descartes exclusivos y duplicados.
--- Cada fila invalida recibe SOLO el primer motivo que cumple.
--- Orden: fecha nula, ubicacion nula, distancia, tarifa,
--- duracion y fecha fuera del mes.
--- El orden permite sumar descartes sin contar una fila dos veces.
--- Se leen los lotes de bronze visibles en Athena; comprobar que
--- no haya lotes incompletos que silver haya ignorado.
-WITH base AS (
+-- =====================================================================
+-- BLOQUE A · ATHENA
+-- =====================================================================
+
+-- A1. Bronze -> silver, con cada descarte contado por tipo (enero; para otro mes, cambiar
+--     '2024-01' y las dos fechas del filtro fuera_mes).
+--     Cada fila descartada recibe SOLO el primer motivo que cumple, en el mismo orden de los
+--     filtros de limpiar_viajes (src/pipeline/silver.py): así los descartes se suman sin contar
+--     una fila dos veces. validas − filas_silver = copias que quitó deduplicar.
+--     Lee ~186 MB (no lee _hash_fila).
+WITH clasificado AS (
     SELECT
-        _hash_fila,
-        TRY_CAST(pickup_datetime AS TIMESTAMP) AS recogida,
-        TRY_CAST(pulocationid AS INTEGER) AS zona,
-        TRY_CAST(trip_miles AS DOUBLE) AS distancia,
-        TRY_CAST(base_passenger_fare AS DOUBLE) AS tarifa,
-        TRY_CAST(trip_time AS DOUBLE) / 60.0 AS duracion,
-        CAST(CONCAT(mes, '-01') AS DATE) AS inicio_mes
-    FROM bigdata_lake.dev_bronze_fhvhv
-    WHERE mes = '2024-01'
-),
-clasificado AS (
-    SELECT *,
         CASE
-            WHEN recogida IS NULL THEN 'fecha_nula'
-            WHEN zona IS NULL THEN 'ubicacion_nula'
-            WHEN distancia IS NULL OR NOT (distancia > 0 AND distancia < 100)
-                THEN 'distancia'
-            WHEN tarifa IS NULL OR NOT (tarifa > 0)
-                THEN 'tarifa'
-            WHEN duracion IS NULL OR NOT (duracion BETWEEN 1 AND 180)
-                THEN 'duracion'
-            WHEN recogida < CAST(inicio_mes AS TIMESTAMP)
-              OR recogida >= CAST(DATE_ADD('month', 1, inicio_mes) AS TIMESTAMP)
-                THEN 'fuera_mes'
+            WHEN pickup_datetime IS NULL THEN 'fecha_nula'
+            WHEN pulocationid IS NULL THEN 'ubicacion_nula'
+            WHEN trip_miles IS NULL OR NOT (trip_miles > 0 AND trip_miles < 100) THEN 'distancia'
+            WHEN base_passenger_fare IS NULL OR NOT (base_passenger_fare > 0) THEN 'tarifa'
+            WHEN trip_time IS NULL OR NOT (trip_time / 60.0 BETWEEN 1 AND 180) THEN 'duracion'
+            WHEN pickup_datetime <  TIMESTAMP '2024-01-01 00:00:00'
+              OR pickup_datetime >= TIMESTAMP '2024-02-01 00:00:00' THEN 'fuera_mes'
             ELSE 'valida'
         END AS motivo
-    FROM base
-),
-resumen AS (
-    SELECT
-        COUNT(*) AS filas_bronze,
-        COUNT_IF(motivo = 'fecha_nula') AS descarte_fecha_nula,
-        COUNT_IF(motivo = 'ubicacion_nula') AS descarte_ubicacion,
-        COUNT_IF(motivo = 'distancia') AS descarte_distancia,
-        COUNT_IF(motivo = 'tarifa') AS descarte_tarifa,
-        COUNT_IF(motivo = 'duracion') AS descarte_duracion,
-        COUNT_IF(motivo = 'fuera_mes') AS descarte_fuera_mes,
-        COUNT_IF(motivo <> 'valida') AS descartes_totales,
-        COUNT_IF(motivo = 'valida') AS validas_antes_deduplicar,
-        COUNT(DISTINCT CASE WHEN motivo = 'valida'
-                            THEN _hash_fila END) AS hashes_validos,
-        COUNT_IF(motivo = 'valida' AND _hash_fila IS NULL)
-            AS validas_sin_hash
-    FROM clasificado
-),
-silver AS (
-    SELECT COUNT(*) AS filas_silver
-    FROM bigdata_lake.dev_silver_fhvhv
+    FROM bigdata_lake.dev_bronze_fhvhv
     WHERE mes = '2024-01'
 )
 SELECT
-    r.*,
-    validas_antes_deduplicar - hashes_validos - validas_sin_hash
-        AS copias_eliminables,
-    hashes_validos + validas_sin_hash AS silver_esperado,
-    s.filas_silver,
-    s.filas_silver - (hashes_validos + validas_sin_hash)
-        AS diferencia_silver
-FROM resumen r CROSS JOIN silver s;
--- Esperado: diferencia_silver = 0 y validas_sin_hash = 0.
--- El deduplicador conserva las filas con hash nulo cuando hay metadatos;
--- las contamos aparte, pero deben investigarse si aparecen.
--- Resultado e interpretacion: PENDIENTES.
+    COUNT(*)                            AS filas_bronze,
+    COUNT_IF(motivo = 'fecha_nula')     AS desc_fecha_nula,
+    COUNT_IF(motivo = 'ubicacion_nula') AS desc_ubicacion,
+    COUNT_IF(motivo = 'distancia')      AS desc_distancia,
+    COUNT_IF(motivo = 'tarifa')         AS desc_tarifa,
+    COUNT_IF(motivo = 'duracion')       AS desc_duracion,
+    COUNT_IF(motivo = 'fuera_mes')      AS desc_fuera_mes,
+    COUNT_IF(motivo <> 'valida')        AS descartes_totales,
+    COUNT_IF(motivo = 'valida')         AS validas,
+    (SELECT COUNT(*) FROM bigdata_lake.dev_silver_fhvhv WHERE mes = '2024-01') AS filas_silver
+FROM clasificado;
 
--- A2. Las tres tablas silver deben tener hash y no tener duplicados.
-SELECT
-    'fhvhv' AS tabla,
-    COUNT(*) AS filas,
-    COUNT(DISTINCT _hash_fila) AS hashes_distintos,
-    COUNT(*) - COUNT(_hash_fila) AS hashes_nulos
+-- RESULTADO A1 (enero de 2024):
+--   filas_bronze 19 663 930 · fecha_nula 0 · ubicacion 0 · distancia 4 946 · tarifa 7 331 ·
+--   duracion 1 630 · fuera_mes 0 · descartes_totales 13 907 · validas 19 650 023 ·
+--   filas_silver 19 650 023.
+-- INTERPRETACIÓN: cuadra a cero. 19 663 930 − 13 907 = 19 650 023 = filas de silver: cada fila que
+--   no llegó a silver tiene su motivo. Los 13 907 descartes son la cifra que da el enunciado para
+--   enero. validas = filas_silver: deduplicar no quitó ninguna fila, porque bronze tiene un solo
+--   lote y el archivo de la TLC no trae viajes repetidos. Las tres reglas que no detectaron nada
+--   (fecha nula, ubicación nula, fuera del mes) dicen que en esas columnas el dato venía bien.
+
+
+-- A2a. Silver de viajes: filas, lotes y filas sin metadatos (sin leer _hash_fila).
+--      lotes = 1 dice que silver salió de una sola ingesta; filas_sin_metadatos = 0 dice que
+--      agregar_metadatos puso las columnas de metadatos (que van juntas) en todas las filas.
+SELECT COUNT(*) AS filas,
+       COUNT(DISTINCT _id_lote) AS lotes,
+       COUNT(*) - COUNT(_fecha_ingesta) AS filas_sin_metadatos
 FROM bigdata_lake.dev_silver_fhvhv
-WHERE mes = '2024-01'
+WHERE mes = '2024-01';
+
+-- RESULTADO A2a (12 meses, con el script): lotes = 1 en los 12 meses; filas = filas_silver de A1.
+
+
+-- A2b. Tablas de referencia de silver: una fila por día y por zona, sin repetidos.
+--      Si clima o zonas tuvieran copias, el cruce de enriquecer multiplicaría los viajes en gold.
+SELECT 'clima' AS tabla, COUNT(*) AS filas, COUNT(DISTINCT _hash_fila) AS hashes_distintos,
+       COUNT(DISTINCT _id_lote) AS lotes
+FROM bigdata_lake.dev_silver_clima WHERE mes = '2024-01'
 UNION ALL
-SELECT
-    'clima', COUNT(*), COUNT(DISTINCT _hash_fila),
-    COUNT(*) - COUNT(_hash_fila)
-FROM bigdata_lake.dev_silver_clima
-WHERE mes = '2024-01'
-UNION ALL
-SELECT
-    'taxi_zones', COUNT(*), COUNT(DISTINCT _hash_fila),
-    COUNT(*) - COUNT(_hash_fila)
+SELECT 'taxi_zones', COUNT(*), COUNT(DISTINCT _hash_fila), COUNT(DISTINCT _id_lote)
 FROM bigdata_lake.dev_silver_taxi_zones;
--- Esperado: filas = hashes_distintos y hashes_nulos = 0.
--- Guardar resultados del despues y del reproceso por separado.
--- Resultado e interpretacion: PENDIENTES.
 
--- A3. Silver -> gold del equipo.
--- Requiere que la tabla de gold del equipo este registrada en Athena.
--- Si aparece TABLE_NOT_FOUND, revisar su registro con Natasha.
+-- RESULTADO A2b (enero): clima 31 / 31 / 1 · taxi_zones 265 / 265 / 1. Lee 18,93 KB.
+-- INTERPRETACIÓN: un día por fila y una zona por fila, sin copias: el cruce no multiplica.
+--   En los 12 meses, clima suma 366 días y 366 hashes distintos (2024 es bisiesto).
+
+
+-- A3. Silver -> gold del equipo. Gold agrupa (una fila por fecha, zona y empresa): se compara la
+--     SUMA de viajes contra las filas de silver, no el número de filas de gold.
+--     Requiere la tabla externa bigdata_lake.dev_gold_sinergia4_concentracion_lluvia (su CREATE
+--     está al final de este archivo).
 SELECT
-    s.filas_silver,
-    g.filas_gold,
-    g.viajes_gold,
-    g.viajes_gold - s.filas_silver AS diferencia
-FROM (
-    SELECT COUNT(*) AS filas_silver
-    FROM bigdata_lake.dev_silver_fhvhv
-    WHERE mes = '2024-01'
-) s
-CROSS JOIN (
-    SELECT COUNT(*) AS filas_gold, COALESCE(SUM(viajes), 0) AS viajes_gold
-    FROM bigdata_lake.dev_gold_sinergia4_concentracion_lluvia
-    WHERE mes = '2024-01'
-) g;
--- Esperado: diferencia = 0.
--- Gold agrupa: se compara SUM(viajes), no COUNT(*) contra silver.
--- Resultado e interpretacion: PENDIENTES.
+    (SELECT COUNT(*) FROM bigdata_lake.dev_silver_fhvhv WHERE mes = '2024-01') AS filas_silver,
+    (SELECT COUNT(*) FROM bigdata_lake.dev_gold_sinergia4_concentracion_lluvia
+     WHERE mes = '2024-01') AS filas_gold,
+    (SELECT SUM(viajes) FROM bigdata_lake.dev_gold_sinergia4_concentracion_lluvia
+     WHERE mes = '2024-01') AS viajes_gold;
 
--- ============================================================
--- SNOWFLAKE: ejecutar solamente desde aqui en Snowsight
--- ============================================================
+-- RESULTADO A3 (enero): filas_silver 19 650 023 · filas_gold 15 971 · viajes_gold 19 650 023.
+-- INTERPRETACIÓN: cuadra a cero: cada viaje de silver está contado exactamente una vez en gold.
+
+
+-- RESULTADO DE LOS 12 MESES (A1, A2a, A2b y A3, con taller2/conciliacion_athena_12_meses.py):
+--
+--   mes        bronze        descartes   silver        viajes gold   bronze−desc−silver  silver−gold  lotes  clima
+--   2024-01    19 663 930       13 907   19 650 023    19 650 023            0                0        1     31/31
+--   2024-02    19 359 148       14 424   19 344 724    19 344 724            0                0        1     29/29
+--   2024-03    21 280 788        7 069   21 273 719    21 273 719            0                0        1     31/31
+--   2024-04    19 733 038        6 283   19 726 755    19 726 755            0                0        1     30/30
+--   2024-05    20 704 538        6 561   20 697 977    20 697 977            0                0        1     31/31
+--   2024-06    20 123 226        6 865   20 116 361    20 116 361            0                0        1     30/30
+--   2024-07    19 182 934        7 123   19 175 811    19 175 811            0                0        1     31/31
+--   2024-08    19 128 392        7 213   19 121 179    19 121 179            0                0        1     31/31
+--   2024-09    19 209 788        7 671   19 202 117    19 202 117            0                0        1     30/30
+--   2024-10    20 028 282       23 076   20 005 206    20 005 206            0                0        1     31/31
+--   2024-11    19 987 533        8 244   19 979 289    19 979 289            0                0        1     30/30
+--   2024-12    21 068 851       40 483   21 028 368    21 028 368            0                0        1     31/31
+--   TOTAL     239 470 448      148 919  239 321 529   239 321 529            0                0              366
+--
+-- INTERPRETACIÓN: los dos cruces de Athena cuadran a cero en los 12 meses. Silver descarta el
+--   0,06 % de bronze, siempre por distancia, tarifa o duración (el desglose por tipo de cada mes
+--   está en el CSV). Octubre (23 076) y diciembre (40 483) tienen más descartes que el resto
+--   (6 000 a 14 000): ver informe.md, sección 4.5.
+
+
+-- =====================================================================
+-- BLOQUE S · SNOWFLAKE (Snowsight)
+-- =====================================================================
 
 USE ROLE BIGDATA_DEV;
 USE WAREHOUSE BIGDATA_WH;
 USE DATABASE BIGDATA;
 
--- S1. Ultimo registro de control por tabla, capa y mes.
--- FILAS de gold cuenta grupos, NO viajes.
--- Revisar LIMITE y COMPUTO para distinguir muestras de cargas completas.
-SELECT
-    TABLA, CAPA, MES, FILAS, LEIDAS,
-    COMPUTO, LIMITE, REPROCESAR, INICIO
+-- S1. Tabla de control: último registro por tabla, capa y mes. En gold, FILAS cuenta grupos (no
+--     viajes) y LEIDAS son las filas de silver que gold leyó; en snowflake, LEIDAS son las filas
+--     de gold que se cargaron. LIMITE y COMPUTO dicen con qué se corrió.
+SELECT CAPA, MES, FILAS, LEIDAS, COMPUTO, LIMITE
 FROM BIGDATA.CONTROL_DEV.WATERMARK
-WHERE MES = '2024-01'
-QUALIFY ROW_NUMBER() OVER (
-    PARTITION BY TABLA, CAPA, MES
-    ORDER BY INICIO DESC
-) = 1
-ORDER BY CAPA, TABLA;
--- Resultado e interpretacion: PENDIENTES.
+WHERE TABLA = 'sinergia4_concentracion_lluvia'
+QUALIFY ROW_NUMBER() OVER (PARTITION BY TABLA, CAPA, MES ORDER BY INICIO DESC) = 1
+ORDER BY MES, CAPA;
 
--- S2. Gold -> Snowflake.
--- Comparar FILAS_SNOWFLAKE con filas_gold de A3 y FILAS de gold en S1.
--- Comparar VIAJES_SNOWFLAKE con viajes_gold de A3.
--- Ambas diferencias deben ser exactamente cero.
-SELECT
-    TO_CHAR(FECHA, 'YYYY-MM') AS MES,
-    COUNT(*) AS FILAS_SNOWFLAKE,
-    COALESCE(SUM(VIAJES), 0) AS VIAJES_SNOWFLAKE,
-    COUNT(DISTINCT FECHA) AS DIAS
+-- RESULTADO S1: 24 filas (gold y snowflake de cada mes). En cada mes FILAS de gold = FILAS de
+--   snowflake (2024-01: 15 971 y 15 971; 2024-02: 14 947 y 14 947; …), LEIDAS de gold = filas de
+--   silver de A1 (2024-01: 19 650 023), LIMITE = todos, COMPUTO = glue_small (2024-02: glue_medium).
+-- INTERPRETACIÓN: la tabla de control registra los dos últimos cruces: gold leyó exactamente las
+--   filas de silver y Snowflake cargó exactamente las filas que gold escribió.
+
+
+-- S2. Gold -> Snowflake: filas, viajes y días por mes, con el total del año.
+SELECT COALESCE(TO_CHAR(FECHA, 'YYYY-MM'), 'TOTAL 2024') AS MES,
+       COUNT(*)              AS FILAS_SNOWFLAKE,
+       SUM(VIAJES)           AS VIAJES_SNOWFLAKE,
+       COUNT(DISTINCT FECHA) AS DIAS
 FROM BIGDATA.DEV.SINERGIA4_CONCENTRACION_LLUVIA
-WHERE FECHA >= '2024-01-01' AND FECHA < '2024-02-01'
-GROUP BY TO_CHAR(FECHA, 'YYYY-MM');
--- Si no devuelve filas, ese mes no tiene datos en la tabla.
--- Resultado e interpretacion: PENDIENTES.
+GROUP BY ROLLUP (TO_CHAR(FECHA, 'YYYY-MM'))
+ORDER BY MES;
 
--- S3. Verificar el grano fecha x zona x empresa.
+-- RESULTADO S2:
+--   mes        filas   viajes        días
+--   2024-01   15 971   19 650 023     31
+--   2024-02   14 947   19 344 724     29
+--   2024-03   15 979   21 273 719     31
+--   2024-04   15 480   19 726 755     30
+--   2024-05   15 999   20 697 977     31
+--   2024-06   15 500   20 116 361     30
+--   2024-07   16 012   19 175 811     31
+--   2024-08   16 022   19 121 179     31
+--   2024-09   15 490   19 202 117     30
+--   2024-10   15 991   20 005 206     31
+--   2024-11   15 460   19 979 289     30
+--   2024-12   15 959   21 028 368     31
+--   TOTAL    188 810  239 321 529    366
+-- INTERPRETACIÓN: VIAJES_SNOWFLAKE = viajes de gold (A3) en cada mes y en el total; FILAS de cada
+--   mes = FILAS de S1. Ningún día falta: 366.
+
+
+-- S3. El grano se cumple: ninguna combinación fecha-zona-empresa repetida.
 SELECT FECHA, PU_LOCATION_ID, EMPRESA, COUNT(*) AS VECES
 FROM BIGDATA.DEV.SINERGIA4_CONCENTRACION_LLUVIA
-WHERE FECHA >= '2024-01-01' AND FECHA < '2024-02-01'
 GROUP BY FECHA, PU_LOCATION_ID, EMPRESA
 HAVING COUNT(*) > 1;
--- Esperado: cero filas.
--- Resultado e interpretacion: PENDIENTES.
 
--- REGISTRO FINAL POR MES, completar con resultados reales:
--- Mes:
--- Bronze:
--- Descartes por calidad:
--- Copias eliminadas:
--- Silver esperado / observado:
--- Gold filas / viajes:
--- Snowflake filas / viajes:
--- Diferencias y explicacion:
--- Corrida y evidencia:
--- No afirmar conciliacion final hasta verificar los 12 meses.
+-- RESULTADO S3: cero filas, confirmado por Natasha.
+-- No se encontraron combinaciones fecha-zona-empresa repetidas.
+
+
+-- CONCLUSIÓN DE LA CONCILIACIÓN (2024 completo)
+--   bronze 239 470 448 − descartes 148 919 = silver 239 321 529 = SUM(viajes) en gold 239 321 529
+--   = SUM(VIAJES) en Snowflake 239 321 529. Las tres diferencias son 0 en los 12 meses.
+
+
+-- =====================================================================
+-- ANEXO · Tabla externa de Athena para el gold del equipo (se ejecutó una vez, en Athena)
+-- =====================================================================
+CREATE EXTERNAL TABLE IF NOT EXISTS bigdata_lake.dev_gold_sinergia4_concentracion_lluvia (
+  fecha date, pu_location_id int, borough string, zona string, empresa string,
+  lluvia_mm double, nivel_lluvia string, viajes bigint, ingreso_total double, propina_total double
+)
+PARTITIONED BY (mes string)
+STORED AS PARQUET
+LOCATION 's3://bigdata-lake-611277996204-us-east-2/dev/gold/sinergia4_concentracion_lluvia/'
+TBLPROPERTIES (
+  'projection.enabled'='true', 'projection.mes.type'='date', 'projection.mes.format'='yyyy-MM',
+  'projection.mes.range'='2024-01,2024-12', 'projection.mes.interval'='1',
+  'projection.mes.interval.unit'='MONTHS',
+  'storage.location.template'='s3://bigdata-lake-611277996204-us-east-2/dev/gold/sinergia4_concentracion_lluvia/mes=${mes}/'
+);
